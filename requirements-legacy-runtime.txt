@@ -1,0 +1,5 @@
+-r requirements-platform.txt
+pandas>=2.2,<4
+requests>=2.32.4,<3
+streamlit>=1.46,<2
+sentence-transformers>=4.1,<7

@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ehr
+      POSTGRES_USER: ehr
+      POSTGRES_PASSWORD: ${EHR_DB_PASSWORD:?Set EHR_DB_PASSWORD to a random hex value}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ehr -d ehr"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: .
+    environment:
+      EHR_DATABASE_URL: postgresql+psycopg://ehr:${EHR_DB_PASSWORD}@postgres:5432/ehr
+      EHR_OPENAI_ENABLED: "${EHR_OPENAI_ENABLED:-false}"
+      EHR_OPENAI_MODEL: "${EHR_OPENAI_MODEL:-gpt-6-luna}"
+      EHR_OPENAI_BUDGET_USD: "${EHR_OPENAI_BUDGET_USD:-1}"
+      EHR_OPENAI_MAX_REQUESTS: "${EHR_OPENAI_MAX_REQUESTS:-72}"
+      EHR_OPENAI_MAX_OUTPUT_TOKENS: "${EHR_OPENAI_MAX_OUTPUT_TOKENS:-128}"
+      EHR_OPENAI_TIMEOUT_SECONDS: "${EHR_OPENAI_TIMEOUT_SECONDS:-12}"
+      EHR_OPENAI_RETRIES: "${EHR_OPENAI_RETRIES:-1}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      EHR_ALLOWED_ORIGINS: >-
+        ["http://127.0.0.1:${EHR_FRONTEND_PORT:-8081}","http://localhost:${EHR_FRONTEND_PORT:-8081}"]
+      EHR_OLLAMA_HOST: host.docker.internal
+      EHR_OLLAMA_PORT: "${EHR_OLLAMA_PORT:-11434}"
+      EHR_OLLAMA_MODEL: "${EHR_OLLAMA_MODEL:-}"
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn src.api.main:app --host 0.0.0.0 --no-access-log"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready',timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${EHR_FRONTEND_PORT:-8081}:8080"
+
+volumes:
+  database:
