@@ -53,7 +53,7 @@ Push-Location -LiteralPath $Repository
 $script:headers = $null
 $scratchContainer = $null
 $saved = @{}
-foreach ($name in @("POSTGRES_PASSWORD", "EHR_TEST_POSTGRES_URL", "EHR_OPENAI_ENABLED", "EHR_E2E_PASSWORD", "EHR_E2E_URL", "EHR_E2E_USER", "EHR_E2E_BROWSER")) {
+foreach ($name in @("POSTGRES_PASSWORD", "PGPASSWORD", "EHR_TEST_POSTGRES_URL", "EHR_DATABASE_PASSWORD_FILE", "EHR_OPENAI_ENABLED", "EHR_E2E_PASSWORD", "EHR_E2E_URL", "EHR_E2E_USER", "EHR_E2E_BROWSER")) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
 }
 try {
@@ -141,7 +141,15 @@ try {
     $image = @(Invoke-Docker compose images -q postgres)[0]
     Assert-Condition $image "The running Compose PostgreSQL image could not be resolved."
     $name = "ehr-verify-" + [Guid]::NewGuid().ToString("N").Substring(0, 12)
-    $env:POSTGRES_PASSWORD = [Guid]::NewGuid().ToString("N")
+    $randomBytes = New-Object byte[] 32
+    $generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $generator.GetBytes($randomBytes)
+    } finally {
+        $generator.Dispose()
+    }
+    $credential = [Convert]::ToBase64String($randomBytes)
+    [Environment]::SetEnvironmentVariable("POSTGRES_PASSWORD", $credential, "Process")
     Invoke-Docker run -d --rm --name $name --tmpfs /var/lib/postgresql/data --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD --env POSTGRES_DB=ehr_verify $image | Out-Null
     $scratchContainer = $name
     $binding = Invoke-Docker port $name "5432/tcp" | Select-Object -First 1
@@ -153,7 +161,9 @@ try {
         Start-Sleep -Seconds 1
     }
     Assert-Condition $available "Disposable PostgreSQL did not become ready."
-    $env:EHR_TEST_POSTGRES_URL = "postgresql+psycopg://postgres:${env:POSTGRES_PASSWORD}@127.0.0.1:${port}/ehr_verify"
+    [Environment]::SetEnvironmentVariable("PGPASSWORD", $credential, "Process")
+    Remove-Item Env:EHR_DATABASE_PASSWORD_FILE -ErrorAction SilentlyContinue
+    $env:EHR_TEST_POSTGRES_URL = "postgresql+psycopg://postgres@127.0.0.1:${port}/ehr_verify"
     $env:EHR_OPENAI_ENABLED = "false"
     & .\.venv\Scripts\python.exe -m pytest -q tests/test_postgres.py
     if ($LASTEXITCODE -ne 0) { throw "Isolated PostgreSQL tests failed." }

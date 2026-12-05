@@ -2,7 +2,7 @@
 
 ## Local containers
 
-Install Docker with Compose and a working engine. Export a random hexadecimal `EHR_DB_PASSWORD` and run the stack from the repository root.
+Install Docker with Compose and a working engine. Set `EHR_DB_PASSWORD` to a randomly generated value in the ignored `.env` or the shell environment. If the PostgreSQL volume already exists, use the value that initialized it. Compose mounts the value as a secret in the two services that need it. Run the stack from the repository root.
 
 ```sh
 docker compose up --build -d

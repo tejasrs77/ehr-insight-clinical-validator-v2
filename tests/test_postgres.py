@@ -1,4 +1,5 @@
 import os
+import secrets
 
 import pytest
 from fastapi import HTTPException
@@ -21,6 +22,26 @@ from src.platform_v2.db import (
 from src.platform_v2.documents import index_document
 from src.platform_v2.retrieval import Retriever
 from src.platform_v2.settings import Settings
+
+
+def test_postgres_uses_mounted_credential_without_putting_it_in_the_url(
+    monkeypatch, tmp_path
+):
+    credential = secrets.token_urlsafe(24)
+    path = tmp_path / "database_credential"
+    path.write_text(credential + "\n", encoding="utf-8")
+    monkeypatch.setenv("EHR_DATABASE_PASSWORD_FILE", str(path))
+    monkeypatch.setattr(
+        "src.platform_v2.db.create_engine", lambda url, **options: (url, options)
+    )
+
+    url, options = make_engine("postgresql+psycopg://ehr@postgres:5432/ehr")
+    assert url.password is None
+    assert options["connect_args"]["password"] == credential
+
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="credential file is empty"):
+        make_engine("postgresql+psycopg://ehr@postgres:5432/ehr")
 
 
 def test_postgres_live_vector_and_full_text(monkeypatch):

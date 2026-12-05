@@ -1,4 +1,6 @@
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 from pgvector.sqlalchemy import VECTOR
@@ -18,6 +20,7 @@ from sqlalchemy import (
     create_engine,
     event,
 )
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -163,8 +166,25 @@ def make_engine(url: str):
             connection.execute("PRAGMA foreign_keys=ON")
 
         return engine
+    database_url = make_url(url)
+    connect_args = {}
+    credential_file = os.getenv("EHR_DATABASE_PASSWORD_FILE")
+    if (
+        credential_file
+        and database_url.get_backend_name() == "postgresql"
+        and database_url.password is None
+    ):
+        credential = Path(credential_file).read_text(encoding="utf-8").rstrip("\r\n")
+        if not credential:
+            raise ValueError("The PostgreSQL credential file is empty.")
+        connect_args["password"] = credential
     return create_engine(
-        url, pool_pre_ping=True, pool_size=5, max_overflow=5, pool_timeout=5
+        database_url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+        pool_timeout=5,
     )
 
 

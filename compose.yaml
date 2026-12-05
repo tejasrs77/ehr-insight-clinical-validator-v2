@@ -4,7 +4,9 @@ services:
     environment:
       POSTGRES_DB: ehr
       POSTGRES_USER: ehr
-      POSTGRES_PASSWORD: ${EHR_DB_PASSWORD:?Set EHR_DB_PASSWORD to a random hex value}
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_credential
+    secrets:
+      - database_credential
     volumes:
       - database:/var/lib/postgresql/data
     healthcheck:
@@ -16,7 +18,8 @@ services:
   backend:
     build: .
     environment:
-      EHR_DATABASE_URL: postgresql+psycopg://ehr:${EHR_DB_PASSWORD}@postgres:5432/ehr
+      EHR_DATABASE_URL: postgresql+psycopg://ehr@postgres:5432/ehr
+      EHR_DATABASE_PASSWORD_FILE: /run/secrets/database_credential
       EHR_OPENAI_ENABLED: "${EHR_OPENAI_ENABLED:-false}"
       EHR_OPENAI_MODEL: "${EHR_OPENAI_MODEL:-gpt-6-luna}"
       EHR_OPENAI_BUDGET_USD: "${EHR_OPENAI_BUDGET_USD:-1}"
@@ -30,6 +33,8 @@ services:
       EHR_OLLAMA_HOST: host.docker.internal
       EHR_OLLAMA_PORT: "${EHR_OLLAMA_PORT:-11434}"
       EHR_OLLAMA_MODEL: "${EHR_OLLAMA_MODEL:-}"
+    secrets:
+      - database_credential
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn src.api.main:app --host 0.0.0.0 --no-access-log"]
     depends_on:
       postgres:
@@ -54,3 +59,7 @@ services:
 
 volumes:
   database:
+
+secrets:
+  database_credential:
+    environment: EHR_DB_PASSWORD
