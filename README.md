@@ -8,6 +8,8 @@ A local-first application for clinical-record retrieval and validation demos. Si
 
 ## Recruiter demo
 
+[Open the live synthetic demo](https://ehr-insight-clinical-validator-v2.onrender.com/). The free service may take about a minute to wake up after idle time.
+
 The public-demo build opens a read-only workspace with preloaded synthetic charts. Select **Open synthetic demo**, open **Patients ? Synthetic chart demo-001**, then choose **Ask about chart**. Ask what potassium was recorded and expand the source citations. Ask about hemoglobin to see how the assistant handles missing evidence. Under **Validation findings**, open the potassium conflict and inspect the saved review example. The demo uses extractive answers and recreates its temporary SQLite database on restart. Uploads and edits are available in the authenticated local deployment.
 
 ## Features and stack
