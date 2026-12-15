@@ -80,7 +80,7 @@ Each visitor receives a private, session-isolated workspace (`demo-ws-*`) contai
 
 | Capability | Implementation |
 | --- | --- |
-| Hosted LLM | Groq API — `openai/gpt-oss-120b` (with extractive fallback) |
+| Hosted LLM | Groq API — `openai/gpt-oss-120b` (with extractive fallback) , additional OpenAI API |
 | Retrieval | Hybrid `pgvector` cosine + PostgreSQL GIN full-text search |
 | Retrieval fusion & reranking | Reciprocal Rank Fusion + lexical overlap reranking |
 | Agentic workflow | LangGraph stateful validation & bounded verification loop |
