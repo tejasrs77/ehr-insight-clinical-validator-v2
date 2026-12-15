@@ -2,9 +2,11 @@
 
 A clinical-record retrieval and validation application built with React, TypeScript, FastAPI, PostgreSQL (`pgvector`), LangGraph, and Groq (`openai/gpt-oss-120b`). Sign in (or open an isolated interactive synthetic demo workspace), explore 10 synthetic patient charts, upload or ingest synthetic clinical documents across five formats (including OCR), ask free-form clinical questions backed by hybrid RAG and inline citations, and run LangGraph validation with interactive human review.
 
-![Clinical assistant citing synthetic laboratory results](docs/images/clinical-assistant.png)
+![Clinical assistant citing synthetic laboratory results with Groq inference](docs/images/clinical-assistant.png)
 
-[Synthetic validation and review screenshot](docs/images/validation-review.png)
+![Workspace overview](docs/images/workspace-overview.png)
+
+[Synthetic patient charts](docs/images/patients-list.png) · [Interactive validation and human review](docs/images/validation-review.png) · [Tesseract OCR document extraction](docs/images/ocr-ingestion.png) · [Dark mode settings](docs/images/settings-dark.png)
 
 ## Live Demo & Access Instructions
 
