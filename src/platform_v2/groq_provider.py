@@ -78,6 +78,7 @@ class GroqClinicalAnswerer:
         self._lock = Lock()
         self._minute_calls: list[float] = []
         self._session_calls: dict[str, int] = {}
+        self._ip_calls: dict[str, list[float]] = {}
         self._daily_date: date = datetime.now(timezone.utc).date()
         self._daily_calls: int = 0
 
@@ -88,7 +89,9 @@ class GroqClinicalAnswerer:
             except Exception:
                 pass
 
-    def _acquire_budget(self, session_key: str | None = None) -> bool:
+    def _acquire_budget(
+        self, session_key: str | None = None, ip_key: str | None = None
+    ) -> bool:
         now = monotonic()
         today = datetime.now(timezone.utc).date()
         with self._lock:
@@ -96,21 +99,37 @@ class GroqClinicalAnswerer:
                 self._daily_date = today
                 self._daily_calls = 0
                 self._session_calls.clear()
+                self._ip_calls.clear()
             self._minute_calls = [t for t in self._minute_calls if now - t < 60.0]
             if len(self._minute_calls) >= self.settings.groq_max_requests_per_minute:
                 return False
             if self._daily_calls >= self.settings.groq_max_daily_requests:
                 return False
-            if session_key:
-                used = self._session_calls.get(session_key, 0)
-                if used >= self.settings.groq_max_requests_per_session:
+            recent_ip = None
+            if ip_key:
+                recent_ip = [
+                    t for t in self._ip_calls.get(ip_key, ()) if now - t < 3600.0
+                ]
+                if len(recent_ip) >= self.settings.groq_max_requests_per_ip_hour:
+                    self._ip_calls[ip_key] = recent_ip
                     return False
+            used_session = 0
+            if session_key:
+                used_session = self._session_calls.get(session_key, 0)
+                if used_session >= self.settings.groq_max_requests_per_session:
+                    return False
+            if ip_key and recent_ip is not None:
+                if len(self._ip_calls) >= 4096 and ip_key not in self._ip_calls:
+                    self._ip_calls.clear()
+                recent_ip.append(now)
+                self._ip_calls[ip_key] = recent_ip
+            if session_key:
                 if (
                     len(self._session_calls) >= 4096
                     and session_key not in self._session_calls
                 ):
                     self._session_calls.clear()
-                self._session_calls[session_key] = used + 1
+                self._session_calls[session_key] = used_session + 1
             self._minute_calls.append(now)
             self._daily_calls += 1
             return True
@@ -137,7 +156,12 @@ class GroqClinicalAnswerer:
         return self._client
 
     def __call__(
-        self, question: str, citations, metrics: dict, session_key: str | None = None
+        self,
+        question: str,
+        citations,
+        metrics: dict,
+        session_key: str | None = None,
+        ip_key: str | None = None,
     ):
         settings = self.settings
         if not settings.groq_enabled or not settings.groq_api_key:
@@ -183,7 +207,7 @@ class GroqClinicalAnswerer:
         )
 
         for attempt in range(settings.groq_retries + 1):
-            if not self._acquire_budget(session_key):
+            if not self._acquire_budget(session_key, ip_key):
                 metrics["rate_limited"] = 1
                 break
             metrics["attempts"] += 1

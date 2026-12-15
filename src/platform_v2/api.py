@@ -131,8 +131,17 @@ def create_app(settings=None, engine=None, *, public_demo=None):
     factory = sessions(engine)
     retriever = Retriever(settings)
     login_limit = RateLimit(8)
-    demo_limit = RateLimit(12, window=300)
+    demo_limit = RateLimit(6, window=300)
+    demo_hourly_limit = RateLimit(15, window=3600)
     work_limit = RateLimit(30)
+
+    def client_ip(request: Request) -> str:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            last = forwarded.split(",")[-1].strip()
+            if last:
+                return last
+        return request.client.host if request.client else "unknown"
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -381,9 +390,9 @@ def create_app(settings=None, engine=None, *, public_demo=None):
         @app.post("/api/v1/auth/demo")
         def demo_login(request: Request, response: Response, db=Depends(db_session)):
             guarded_origin(request)
-            demo_limit.check(
-                ("demo", request.client.host if request.client else "unknown")
-            )
+            ip = client_ip(request)
+            demo_limit.check(("demo", ip))
+            demo_hourly_limit.check(("demo-hour", ip))
             guest = provision_demo_workspace(db, retriever, settings)
             token, raw = issue(db, settings, guest)
             audit_write(db, request, guest, "demo_login")
@@ -653,7 +662,13 @@ def create_app(settings=None, engine=None, *, public_demo=None):
         work_limit.check(user.id)
         question = require_current_user_message(payload.messages)
         result = retriever.answer(
-            db, payload.patient_id, question, payload.top_k, payload.section, user.id
+            db,
+            payload.patient_id,
+            question,
+            payload.top_k,
+            payload.section,
+            user.id,
+            client_ip(request),
         )
         audit_write(db, request, user, "query_chart", payload.patient_id)
         log.info(
@@ -676,7 +691,13 @@ def create_app(settings=None, engine=None, *, public_demo=None):
         require_patient(db, user, payload.patient_id)
         work_limit.check(user.id)
         result = retriever.answer(
-            db, payload.patient_id, payload.prompt, 5, None, user.id
+            db,
+            payload.patient_id,
+            payload.prompt,
+            5,
+            None,
+            user.id,
+            client_ip(request),
         )
         audit_write(db, request, user, "query_chart", payload.patient_id)
         return result

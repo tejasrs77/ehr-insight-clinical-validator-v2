@@ -151,19 +151,25 @@ def test_groq_retries_transient_error_handles_timeout_and_enforces_rate_cap(
         groq_enabled=True,
         groq_api_key="unit-test-key",
         groq_retries=1,
-        groq_max_requests_per_minute=3,
+        groq_max_requests_per_minute=5,
         groq_max_requests_per_session=2,
-        groq_max_daily_requests=5,
+        groq_max_requests_per_ip_hour=3,
+        groq_max_daily_requests=10,
     )
     answerer = GroqClinicalAnswerer(settings, client=fake_client(flaky))
     metrics = {}
     assert (
         answerer(
-            "What potassium was recorded?", [evidence()], metrics, session_key="s1"
+            "What potassium was recorded?",
+            [evidence()],
+            metrics,
+            session_key="s1",
+            ip_key="203.0.113.5",
         )
         is not None
     )
     assert metrics["attempts"] == 2
+    # Session s1 hit per-session cap of 2
     blocked_metrics = {}
     assert (
         answerer(
@@ -171,25 +177,34 @@ def test_groq_retries_transient_error_handles_timeout_and_enforces_rate_cap(
             [evidence()],
             blocked_metrics,
             session_key="s1",
+            ip_key="203.0.113.5",
         )
         is None
     )
     assert blocked_metrics.get("rate_limited") == 1
-    assert (
-        answerer("What potassium was recorded?", [evidence()], {}, session_key="s2")
-        is not None
-    )
-    global_blocked = {}
+    # Session s2 from the same IP gets 1 call (total 3 for IP), then IP cap blocks s3
     assert (
         answerer(
             "What potassium was recorded?",
             [evidence()],
-            global_blocked,
+            {},
+            session_key="s2",
+            ip_key="203.0.113.5",
+        )
+        is not None
+    )
+    ip_blocked = {}
+    assert (
+        answerer(
+            "What potassium was recorded?",
+            [evidence()],
+            ip_blocked,
             session_key="s3",
+            ip_key="203.0.113.5",
         )
         is None
     )
-    assert global_blocked.get("rate_limited") == 1
+    assert ip_blocked.get("rate_limited") == 1
 
     def timed_out(**_kwargs):
         req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")

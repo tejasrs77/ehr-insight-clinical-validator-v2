@@ -421,7 +421,7 @@ class Retriever:
                 )
         return items
 
-    def answer(self, db, patient_id, question, top_k, section, actor):
+    def answer(self, db, patient_id, question, top_k, section, actor, client_ip=None):
         if UNSUPPORTED.search(question):
             return Answer(
                 status="unsupported",
@@ -500,6 +500,7 @@ class Retriever:
                     citations,
                     inference,
                     session_key=str(actor) if actor else None,
+                    ip_key=client_ip,
                 )
                 if verified is not None:
                     citations, llm_response = verified

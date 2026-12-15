@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     groq_max_output_tokens: int = Field(default=512, ge=64, le=2048)
     groq_max_requests_per_minute: int = Field(default=10, ge=1, le=60)
     groq_max_requests_per_session: int = Field(default=20, ge=1, le=200)
+    groq_max_requests_per_ip_hour: int = Field(default=30, ge=1, le=500)
     groq_max_daily_requests: int = Field(default=90, ge=1, le=2000)
     public_demo: bool = False
     demo_workspace_ttl_hours: int = Field(default=24, ge=1, le=168)
