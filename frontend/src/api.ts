@@ -1,5 +1,7 @@
-export type User = { id: string; username: string; role: "admin" | "clinician" | "auditor" };
+export type User = { id: string; username: string; role: "admin" | "clinician" | "auditor"; demo_workspace?: boolean };
 export type Session = { access_token: string; user: User };
+export type AuthMode = { public_demo: boolean; answering: string };
+export type BundledSample = { id: string; filename: string; kind: string; title: string; description: string; mime: string };
 export type Patient = { id: string; label: string };
 export type ChartDocument = { id: string; name: string; kind: string; version: number; patient_id: string; status: string; page_count: number; review: boolean; pages?: Page[] };
 export type Page = { number: number; text: string; method: string; confidence: number | null; review: boolean; tables?: string[][][] };

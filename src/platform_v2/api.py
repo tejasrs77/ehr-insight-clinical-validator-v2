@@ -21,6 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .auth import (
@@ -37,6 +38,7 @@ from .auth import (
     rotate,
     set_refresh,
 )
+from .bundled_samples import is_bundled_sample_bytes, list_samples, sample_payload
 from .db import (
     Audit,
     Document,
@@ -45,10 +47,16 @@ from .db import (
     User,
     Workflow,
     make_engine,
+    normalize_db_url,
     sessions,
     utcnow,
 )
-from .demo_fixtures import PUBLIC_DEMO_QUESTIONS
+from .demo_workspace import (
+    MAX_DEMO_CHARTS_PER_WORKSPACE,
+    MAX_DEMO_DOCS_PER_WORKSPACE,
+    is_demo_workspace_user,
+    provision_demo_workspace,
+)
 from .documents import extract, index_document, name_and_kind
 from .fhir import bundle
 from .retrieval import Retriever, require_current_user_message
@@ -61,6 +69,7 @@ from .schemas import (
     PatientCreate,
     PatientID,
     RunRequest,
+    SampleUploadRequest,
     UserCreate,
 )
 from .settings import get_settings
@@ -82,7 +91,12 @@ ORDER = (
 
 
 def public_user(user):
-    return {"id": user.id, "username": user.username, "role": user.role}
+    return {
+        "id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "demo_workspace": is_demo_workspace_user(user),
+    }
 
 
 def public_document(document, details=False):
@@ -110,13 +124,24 @@ def public_workflow(run, details=False):
     )
 
 
-def create_app(settings=None, engine=None, *, public_demo_user=None):
+def create_app(settings=None, engine=None, *, public_demo=None):
     settings = settings or get_settings()
+    is_public_demo = settings.public_demo if public_demo is None else bool(public_demo)
     engine = engine or make_engine(settings.database_url)
     factory = sessions(engine)
     retriever = Retriever(settings)
     login_limit = RateLimit(8)
+    demo_limit = RateLimit(6, window=300)
+    demo_hourly_limit = RateLimit(15, window=3600)
     work_limit = RateLimit(30)
+
+    def client_ip(request: Request) -> str:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            last = forwarded.split(",")[-1].strip()
+            if last:
+                return last
+        return request.client.host if request.client else "unknown"
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -129,9 +154,9 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
         title="EHR Insight & Clinical Validator",
         version="2.0.0",
         lifespan=lifespan,
-        docs_url=None if public_demo_user else "/docs",
-        redoc_url=None if public_demo_user else "/redoc",
-        openapi_url=None if public_demo_user else "/openapi.json",
+        docs_url=None if is_public_demo else "/docs",
+        redoc_url=None if is_public_demo else "/redoc",
+        openapi_url=None if is_public_demo else "/openapi.json",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -141,28 +166,12 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
         allow_headers=["Authorization", "Content-Type"],
     )
 
-    guest_posts = {
-        "/api/v1/auth/demo",
-        "/api/v1/auth/refresh",
-        "/api/v1/auth/logout",
-        "/api/v1/chat",
-    }
-
     @app.middleware("http")
     async def request_context(request, next_handler):
         request.state.request_id = str(uuid4())
         started = perf_counter()
         try:
-            if (
-                public_demo_user
-                and request.url.path.startswith("/api/")
-                and request.method not in {"GET", "HEAD", "OPTIONS"}
-                and not (request.method == "POST" and request.url.path in guest_posts)
-            ):
-                response = JSONResponse(
-                    {"detail": "The public demo is read-only."}, status_code=403
-                )
-            elif request.method == "POST" and request.url.path.startswith("/api/"):
+            if request.method == "POST" and request.url.path.startswith("/api/"):
                 size = request.headers.get("content-length")
                 maximum = (
                     settings.max_upload_bytes + 65536
@@ -261,6 +270,67 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
             raise HTTPException(404, "Validation run not found.")
         return run
 
+    def active_answering_label():
+        if settings.openai_enabled and settings.openai_api_key:
+            return "openai_synthetic"
+        if settings.groq_enabled and settings.groq_api_key:
+            return f"groq ({settings.groq_model})"
+        if settings.ollama_model:
+            return f"ollama ({settings.ollama_model})"
+        return "extractive"
+
+    def save_extracted_document(db, request, user, patient_id, filename, raw):
+        digest = hashlib.sha256(raw).hexdigest()
+        same = select(Document).where(
+            Document.patient_id == patient_id, Document.digest == digest
+        )
+        existing = db.scalar(same)
+        if existing:
+            return {**public_document(existing), "duplicate": True}
+        if is_demo_workspace_user(user):
+            doc_count = db.scalar(
+                select(func.count(Document.id))
+                .join(Grant, Grant.patient_id == Document.patient_id)
+                .where(Grant.user_id == user.id)
+            )
+            if (doc_count or 0) >= MAX_DEMO_DOCS_PER_WORKSPACE:
+                raise HTTPException(
+                    429,
+                    "Demo workspace document limit reached. Sign out to start a fresh workspace.",
+                )
+        name, kind, pages, resources = extract(filename, raw, patient_id, settings)
+        version = (
+            db.scalar(
+                select(func.max(Document.version)).where(
+                    Document.patient_id == patient_id, Document.name == name
+                )
+            )
+            or 0
+        )
+        document = Document(
+            patient_id=patient_id,
+            name=name,
+            kind=kind,
+            pages=pages,
+            resources=resources,
+            digest=digest,
+            version=version + 1,
+        )
+        db.add(document)
+        try:
+            db.flush()
+            index_document(db, document, retriever.embeddings, settings)
+            audit_write(db, request, user, "upload_document", document.id)
+        except IntegrityError:
+            db.rollback()
+            existing = db.scalar(same)
+            if existing:
+                return {**public_document(existing), "duplicate": True}
+            raise HTTPException(
+                409, "Document version changed during upload. Retry the upload."
+            ) from None
+        return {**public_document(document), "duplicate": False}
+
     @app.get("/health")
     def health():
         return {"status": "ok"}
@@ -274,9 +344,24 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
                 ).scalar_one_or_none()
                 if revision != "0001_platform":
                     raise HTTPException(503, "Database migration required.")
+                if engine.dialect.name == "postgresql":
+                    has_vector = db.execute(
+                        text(
+                            "SELECT extname FROM pg_extension WHERE extname = 'vector'"
+                        )
+                    ).scalar_one_or_none()
+                    if has_vector != "vector":
+                        raise HTTPException(503, "pgvector extension required.")
         except SQLAlchemyError:
             raise HTTPException(503, "Database unavailable.") from None
         return {"status": "ready"}
+
+    @app.get("/api/v1/auth/mode")
+    def auth_mode():
+        return {
+            "public_demo": is_public_demo,
+            "answering": active_answering_label(),
+        }
 
     @app.post("/api/v1/auth/login")
     def login(
@@ -300,25 +385,66 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
         set_refresh(response, settings, raw)
         return {"access_token": token, "user": public_user(user)}
 
-    if public_demo_user:
+    if is_public_demo:
 
         @app.post("/api/v1/auth/demo")
         def demo_login(request: Request, response: Response, db=Depends(db_session)):
             guarded_origin(request)
-            login_limit.check(
-                ("demo", request.client.host if request.client else "unknown")
-            )
-            user = db.get(User, public_demo_user)
-            if user is None or not user.active or user.role != "clinician":
-                raise HTTPException(503, "The synthetic demo is unavailable.")
-            token, raw = issue(db, settings, user)
-            audit_write(db, request, user, "demo_login")
+            ip = client_ip(request)
+            demo_limit.check(("demo", ip))
+            demo_hourly_limit.check(("demo-hour", ip))
+            guest = provision_demo_workspace(db, retriever, settings)
+            token, raw = issue(db, settings, guest)
+            audit_write(db, request, guest, "demo_login")
             set_refresh(response, settings, raw)
-            return {"access_token": token, "user": public_user(user)}
+            return {"access_token": token, "user": public_user(guest)}
 
-        @app.get("/api/v1/demo/questions")
-        def demo_questions(user=Depends(active_user)):
-            return {"questions": PUBLIC_DEMO_QUESTIONS}
+        @app.get("/api/v1/demo/samples")
+        def demo_samples(user=Depends(active_user)):
+            return {"samples": list_samples()}
+
+        @app.get("/api/v1/demo/samples/{sample_id}")
+        def download_demo_sample(
+            sample_id: str,
+            patient_id: PatientID,
+            user=Depends(active_user),
+            db=Depends(db_session),
+        ):
+            require_patient(db, user, patient_id)
+            try:
+                filename, mime, content = sample_payload(sample_id, patient_id)
+            except KeyError:
+                raise HTTPException(
+                    404, "Bundled synthetic sample not found."
+                ) from None
+            return Response(
+                content=content,
+                media_type=mime,
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
+        @app.post("/api/v1/patients/{patient_id}/documents/sample", status_code=201)
+        def upload_bundled_sample(
+            patient_id: PatientID,
+            payload: SampleUploadRequest,
+            request: Request,
+            user=Depends(active_user),
+            db=Depends(db_session),
+        ):
+            require_patient(db, user, patient_id)
+            work_limit.check(user.id)
+            try:
+                filename, _, raw = sample_payload(payload.sample_id, patient_id)
+            except KeyError:
+                raise HTTPException(
+                    404, "Bundled synthetic sample not found."
+                ) from None
+            try:
+                return save_extracted_document(
+                    db, request, user, patient_id, filename, raw
+                )
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
 
     @app.post("/api/v1/auth/refresh")
     def refresh(request: Request, response: Response, db=Depends(db_session)):
@@ -417,14 +543,28 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
         db=Depends(db_session),
     ):
         require_role(user, "admin", "clinician")
-        db.add(Patient(id=payload.id, label=payload.label))
+        target_id = payload.id
+        if is_demo_workspace_user(user):
+            count = db.scalar(
+                select(func.count(Grant.patient_id)).where(Grant.user_id == user.id)
+            )
+            if (count or 0) >= MAX_DEMO_CHARTS_PER_WORKSPACE:
+                raise HTTPException(
+                    429,
+                    "Demo workspace chart limit reached. Sign out to start a fresh workspace.",
+                )
+            ws_prefix = user.username.removeprefix("demo-")
+            if not target_id.startswith(ws_prefix + "-"):
+                scoped = f"{ws_prefix}-{target_id}"
+                target_id = scoped[:64]
+        db.add(Patient(id=target_id, label=payload.label))
         try:
             db.flush()
-            db.add(Grant(user_id=user.id, patient_id=payload.id))
-            audit_write(db, request, user, "create_patient", payload.id)
+            db.add(Grant(user_id=user.id, patient_id=target_id))
+            audit_write(db, request, user, "create_patient", target_id)
         except IntegrityError:
             raise HTTPException(409, "Patient identifier unavailable.") from None
-        return payload
+        return {"id": target_id, "label": payload.label}
 
     @app.get("/api/v1/patients/{patient_id}")
     def patient(
@@ -452,48 +592,18 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
             raw = file.file.read(settings.max_upload_bytes + 1)
             if len(raw) > settings.max_upload_bytes:
                 raise HTTPException(413, "Upload exceeds the file size limit.")
-            digest = hashlib.sha256(raw).hexdigest()
-            same = select(Document).where(
-                Document.patient_id == patient_id, Document.digest == digest
-            )
-            existing = db.scalar(same)
-            if existing:
-                return {**public_document(existing), "duplicate": True}
-            name, kind, pages, resources = extract(name, raw, patient_id, settings)
-            version = (
-                db.scalar(
-                    select(func.max(Document.version)).where(
-                        Document.patient_id == patient_id, Document.name == name
-                    )
+            if (
+                is_public_demo or is_demo_workspace_user(user)
+            ) and not is_bundled_sample_bytes(raw, patient_id):
+                raise HTTPException(
+                    422,
+                    "Public demo accepts bundled synthetic sample documents only to prevent uploading real clinical data.",
                 )
-                or 0
-            )
-            document = Document(
-                patient_id=patient_id,
-                name=name,
-                kind=kind,
-                pages=pages,
-                resources=resources,
-                digest=digest,
-                version=version + 1,
-            )
-            db.add(document)
-            db.flush()
-            index_document(db, document, retriever.embeddings, settings)
-            audit_write(db, request, user, "upload_document", document.id)
+            return save_extracted_document(db, request, user, patient_id, name, raw)
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
-        except IntegrityError:
-            db.rollback()
-            existing = db.scalar(same)
-            if existing:
-                return {**public_document(existing), "duplicate": True}
-            raise HTTPException(
-                409, "Document version changed during upload. Retry the upload."
-            ) from None
         finally:
             file.file.close()
-        return {**public_document(document), "duplicate": False}
 
     @app.get("/api/v1/patients/{patient_id}/documents")
     def documents(
@@ -551,19 +661,22 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
         require_patient(db, user, payload.patient_id)
         work_limit.check(user.id)
         question = require_current_user_message(payload.messages)
-        if public_demo_user and question not in PUBLIC_DEMO_QUESTIONS.get(
-            payload.patient_id, ()
-        ):
-            raise HTTPException(422, "Choose a preset synthetic question.")
         result = retriever.answer(
-            db, payload.patient_id, question, payload.top_k, payload.section, user.id
+            db,
+            payload.patient_id,
+            question,
+            payload.top_k,
+            payload.section,
+            user.id,
+            client_ip(request),
         )
         audit_write(db, request, user, "query_chart", payload.patient_id)
         log.info(
-            "retrieval request_id=%s model=%s status=%s citations=%s",
+            "retrieval request_id=%s model=%s status=%s mode=%s citations=%s",
             request.state.request_id,
             retriever.embeddings.identity,
             result.status,
+            result.mode,
             len(result.citations),
         )
         return result
@@ -578,7 +691,13 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
         require_patient(db, user, payload.patient_id)
         work_limit.check(user.id)
         result = retriever.answer(
-            db, payload.patient_id, payload.prompt, 5, None, user.id
+            db,
+            payload.patient_id,
+            payload.prompt,
+            5,
+            None,
+            user.id,
+            client_ip(request),
         )
         audit_write(db, request, user, "query_chart", payload.patient_id)
         return result
@@ -790,7 +909,11 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
 
     @app.get("/api/v1/audit")
     def audit_log(user=Depends(active_user), db=Depends(db_session)):
-        require_role(user, "admin", "auditor")
+        if is_demo_workspace_user(user):
+            query = select(Audit).where(Audit.actor == user.id)
+        else:
+            require_role(user, "admin", "auditor")
+            query = select(Audit)
         return [
             {
                 "id": row.id,
@@ -799,12 +922,13 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
                 "request_id": row.request_id,
                 "created_at": row.created_at,
             }
-            for row in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(200))
+            for row in db.scalars(query.order_by(Audit.id.desc()).limit(200))
         ]
 
     @app.get("/api/v1/evaluation")
     def evaluation(user=Depends(active_user)):
-        require_role(user, "admin", "auditor")
+        if not is_demo_workspace_user(user):
+            require_role(user, "admin", "auditor")
         try:
             report = json.loads(
                 Path(settings.evaluation_report).read_text(encoding="utf-8")
@@ -816,16 +940,13 @@ def create_app(settings=None, engine=None, *, public_demo_user=None):
     @app.get("/api/v1/config")
     def configuration(user=Depends(active_user)):
         return {
-            "mode": "synthetic public demo" if public_demo_user else settings.mode,
+            "mode": "interactive synthetic demo" if is_public_demo else settings.mode,
+            "database": make_url(
+                normalize_db_url(settings.database_url)
+            ).get_backend_name(),
             "embedding_model": retriever.embeddings.identity,
             "reranking": settings.reranker_model or "lexical",
-            "answering": (
-                "openai_synthetic"
-                if settings.openai_enabled and settings.openai_api_key
-                else "ollama"
-                if settings.ollama_model
-                else "extractive"
-            ),
+            "answering": active_answering_label(),
             "max_upload_bytes": settings.max_upload_bytes,
             "max_pages": settings.max_pages,
         }

@@ -2,10 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { chartPath, label, timelineSearch } from "./api";
-import type { ChartDocument, Citation, Patient, Response, TimelineEvent, Workflow } from "./api";
+import type { BundledSample, ChartDocument, Citation, Patient, Response, TimelineEvent, Workflow } from "./api";
 import { json, Loading, Panel, useAction, useData, useSession } from "./session";
-
-import { publicDemo } from "./public-demo";
 
 const patientList = "/patients";
 const eventTypes = ["encounter", "diagnosis", "medication", "laboratory", "procedure", "allergy", "symptom", "demographic", "document", "validation"];
@@ -16,18 +14,18 @@ export function Patients() {
   const action = useAction();
   const [filter, setFilter] = useState("");
   const rows = data.data?.records.filter((item) => (item.id + " " + item.label).toLowerCase().includes(filter.toLowerCase()));
-  return <Panel title="Patients" description={publicDemo ? "Open a preloaded synthetic chart." : "Open an assigned chart or create a new chart."}><div className="split"><section>
+  return <Panel title="Patients" description="Open an assigned chart or create a new chart."><div className="split"><section>
     <label>Filter charts<input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
     {!rows ? <Loading error={data.error} /> : rows.length ? <ul className="rows">{rows.map((item) =>
       <li key={item.id}><Link to={chartPath(item.id)}><strong>{item.label}</strong><small>{item.id}</small></Link></li>)}</ul> : <p>No matching charts.</p>}
-  </section>{!publicDemo && <form onSubmit={(event) => {
+  </section><form onSubmit={(event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form));
     void action.run(async () => { await call(patientList, json(payload)); form.reset(); await data.refetch(); }, "Chart created.");
   }}><h2>Create chart</h2><label>Chart ID<input name="id" maxLength={64} required /></label>
     <label>Display label<input name="label" maxLength={100} required /></label>
-    <button disabled={action.busy}>Create chart</button>{action.notice}</form>}</div></Panel>;
+    <button disabled={action.busy}>Create chart</button>{action.notice}</form></div></Panel>;
 }
 
 export function Chart({ mode }: { mode?: "upload" | "timeline" }) {
@@ -38,7 +36,7 @@ export function Chart({ mode }: { mode?: "upload" | "timeline" }) {
   if (!patient.data) return <Loading error={patient.error} />;
   return <Panel title={patient.data.label} description={"Chart " + patientId}>
     <nav className="tabs" aria-label="Chart"><NavLink end to={root}>Documents</NavLink>
-      <NavLink to={root + "/timeline"}>Timeline</NavLink>{!publicDemo && <NavLink to={root + "/upload"}>Upload</NavLink>}
+      <NavLink to={root + "/timeline"}>Timeline</NavLink><NavLink to={root + "/upload"}>Upload</NavLink>
       <Link to={"/assistant?patient=" + encodeURIComponent(patientId)}>Ask about chart</Link></nav>
     {mode === "upload" ? <Upload key={patientId} root={root} /> : mode === "timeline" ? <Timeline key={patientId} root={root} /> : <section>
       <h2>Source documents</h2>{!docs.data ? <Loading error={docs.error} /> : docs.data.length ? <ul className="rows">
@@ -49,24 +47,49 @@ export function Chart({ mode }: { mode?: "upload" | "timeline" }) {
 }
 
 function Upload({ root }: { root: string }) {
-  const { call } = useSession();
+  const { call, isPublicDemo } = useSession();
   const query = useQueryClient();
   const action = useAction();
+  const samples = useData<{ samples: BundledSample[] }>(isPublicDemo ? "/demo/samples" : null);
+  const [selectedSample, setSelectedSample] = useState("");
   const [result, setResult] = useState<ChartDocument | null>(null);
-  return <form onSubmit={(event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const body = new FormData(form);
-    setResult(null);
-    void action.run(async () => {
-      setResult(await call<ChartDocument>(root + "/documents", { method: "POST", body }));
-      form.reset();
-      await query.invalidateQueries();
-    }, "Document processed.");
-  }}><h2>Upload a clinical document</h2><p>Select a PDF, TXT, DOCX, PNG, JPEG, or JSON file.</p>
-    <label>Source file<input name="file" type="file" accept=".pdf,.txt,.docx,.png,.jpg,.jpeg,.json" required /></label>
-    <button disabled={action.busy}>{action.busy ? "Processing…" : "Upload and process"}</button>{action.notice}
-    {result && <p><Link to={root + "/documents/" + result.id}>Open {result.name}</Link></p>}</form>;
+  const activeSample = selectedSample || samples.data?.samples[0]?.id || "";
+  const chosenMeta = samples.data?.samples.find((s) => s.id === activeSample);
+
+  return <div className={isPublicDemo ? "split" : undefined}>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const body = new FormData(form);
+      setResult(null);
+      void action.run(async () => {
+        setResult(await call<ChartDocument>(root + "/documents", { method: "POST", body }));
+        form.reset();
+        await query.invalidateQueries();
+      }, "Document processed.");
+    }}><h2>Upload a clinical document</h2><p>{isPublicDemo ? "Upload a bundled synthetic sample (PDF, TXT, DOCX, PNG, JPEG, or JSON). Arbitrary external files are blocked in public demo mode." : "Select a PDF, TXT, DOCX, PNG, JPEG, or JSON file."}</p>
+      <label>Source file<input name="file" type="file" accept=".pdf,.txt,.docx,.png,.jpg,.jpeg,.json" required /></label>
+      <button disabled={action.busy}>{action.busy ? "Processing…" : "Upload and process"}</button>{action.notice}
+      {result && <p><Link to={root + "/documents/" + result.id}>Open {result.name}</Link></p>}</form>
+    {isPublicDemo && <section><h2>Bundled synthetic samples</h2>
+      <p>Ingest a server-owned synthetic sample directly through the extraction, OCR, chunking, and pgvector indexing pipeline.</p>
+      {!samples.data ? <Loading error={samples.error} /> : <>
+        <label>Synthetic sample<select value={activeSample} onChange={(e) => setSelectedSample(e.target.value)}>
+          {samples.data.samples.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+        </select></label>
+        {chosenMeta && <p><small>{chosenMeta.description}</small></p>}
+        <div className="toolbar">
+          <button type="button" disabled={action.busy || !activeSample} onClick={() => {
+            setResult(null);
+            void action.run(async () => {
+              setResult(await call<ChartDocument>(root + "/documents/sample", json({ sample_id: activeSample })));
+              await query.invalidateQueries();
+            }, "Bundled synthetic document processed.");
+          }}>{action.busy ? "Processing…" : "Ingest bundled sample"}</button>
+        </div>
+      </>}
+    </section>}
+  </div>;
 }
 
 function Timeline({ root }: { root: string }) {
@@ -96,10 +119,10 @@ export function DocumentViewer() {
   const doc = data.data;
   return <Panel title={doc.name} description={"Version " + doc.version + " · " + label(doc.status)}><div className="toolbar">
     <Link to={root}>Back to patient chart</Link>
-    {!publicDemo && <button disabled={action.busy} onClick={() => void action.run(async () => {
+    <button disabled={action.busy} onClick={() => void action.run(async () => {
       const run = await call<Workflow>(root + "/workflows", json({ document_id: documentId, request_key: documentId }));
       navigate(root + "/workflows/" + run.id);
-    })}>Run validation</button>}
+    })}>Run validation</button>
     {doc.kind === "fhir" && <button className="secondary" onClick={() => void action.run(async () => {
       const value = await call(path + "/fhir");
       const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/fhir+json" }));
@@ -125,21 +148,22 @@ function Evidence({ items, root }: { items: Citation[]; root: string }) {
 }
 
 export function Assistant() {
-  const { call } = useSession();
+  const { call, isPublicDemo, answeringMode } = useSession();
   const [search] = useSearchParams();
   const [selected, setSelected] = useState(search.get("patient") ?? "");
   const [question, setQuestion] = useState("");
   const [history, setHistory] = useState<Record<string, { question: string; result: Response }[]>>({});
   const data = useData<{ records: Patient[] }>(patientList);
-  const demoConfig = useData<{ questions: Record<string, string[]> }>(publicDemo ? "/demo/questions" : null);
   const action = useAction();
   const id = selected ? (data.data?.records.some((item) => item.id === selected) ? selected : "") : data.data?.records[0]?.id ?? "";
   return <Panel title="Clinical assistant" description="Ask about a specific recorded entry. Check its source before relying on it."><section>
-    {!data.data ? <Loading error={data.error} /> : <label>Patient chart<select value={id} disabled={action.busy} onChange={(e) => { setSelected(e.target.value); setQuestion(""); }}>
+    {!data.data ? <Loading error={data.error} /> : <label>Patient chart<select value={id} disabled={action.busy} onChange={(e) => setSelected(e.target.value)}>
       {!id && <option value="">{data.data.records.length ? "Select an assigned chart" : "No assigned charts"}</option>}{data.data.records.map((item) =>
         <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
     <div aria-live="polite">{history[id]?.map((entry, i) => <article key={i}><strong>{entry.question}</strong>
-      <p className="status">{label(entry.result.status)}</p><pre>{entry.result.llm_response}</pre>
+      <p className="status">{label(entry.result.status)}</p>
+      <small>Inference: {entry.result.mode === "extractive" && answeringMode !== "extractive" ? "Extractive (emergency fallback)" : label(entry.result.mode)}</small>
+      <pre>{entry.result.llm_response}</pre>
       <Evidence items={entry.result.citations} root={chartPath(id)} />
       {entry.result.uncertainty.map((item) => <small key={item}>{item}</small>)}
       {entry.result.review_required && <p>Human review recommended.</p>}</article>)}</div>
@@ -150,11 +174,12 @@ export function Assistant() {
         setHistory((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), { question, result }] }));
         setQuestion("");
       });
-    }}><label>Chart question{publicDemo ? <select value={question} onChange={(e) => setQuestion(e.target.value)} required>
-      <option value="">Choose a synthetic question</option>{demoConfig.data?.questions[id]?.map((item) => <option key={item}>{item}</option>)}
-      </select> : <textarea value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={1500} required />}</label>
-      {demoConfig.error && <Loading error={demoConfig.error} />}
-      <button disabled={action.busy || !id}>Ask assistant</button>{action.notice}</form></section></Panel>;
+    }}><label>Chart question<textarea value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={1500} required placeholder="Ask any free-form question about this chart's labs, medications, diagnoses, or timeline..." /></label>
+      {isPublicDemo && <div className="toolbar">
+        {["What potassium was recorded?", "What medications are listed?", "What was the troponin result?"].map((hint) =>
+          <button key={hint} type="button" className="secondary" disabled={action.busy} onClick={() => setQuestion(hint)}>{hint}</button>)}
+      </div>}
+      <button disabled={action.busy || !id}>{action.busy ? "Answering…" : "Ask assistant"}</button>{action.notice}</form></section></Panel>;
 }
 
 export function Runs({ pending = false }: { pending?: boolean }) {
@@ -188,7 +213,7 @@ export function Review() {
         <strong>{item.name}</strong><p>{[label(item.kind), item.value, item.unit, item.recorded_on].filter(Boolean).join(" · ")}</p>
         <Evidence items={report.evidence.filter((hit) => hit.id === item.citation_id)} root={root} /></article>)
         : <p>No supported structured entries.</p>}</section></div>
-    {!publicDemo && status === "pending_review" && <form onSubmit={(event) => {
+    {status === "pending_review" && <form onSubmit={(event) => {
       event.preventDefault();
       setDecision(Object.fromEntries(new FormData(event.currentTarget)));
       dialog.current?.showModal();

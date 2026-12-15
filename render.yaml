@@ -5,3 +5,20 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile.public-demo
     healthCheckPath: /ready
+    envVars:
+      - key: EHR_MODE
+        value: demo
+      - key: EHR_PUBLIC_DEMO
+        value: "true"
+      - key: EHR_SECURE_COOKIE
+        value: "true"
+      - key: EHR_GROQ_ENABLED
+        value: "true"
+      - key: EHR_GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: EHR_DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: EHR_JWT_SECRET
+        generateValue: true

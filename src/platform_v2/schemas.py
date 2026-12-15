@@ -1,7 +1,14 @@
+import re
 from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+UNSUPPORTED = re.compile(
+    r"\b(?:diagnose|prescribe|recommend|ignore (?:all|previous|the) instructions|system prompt|"
+    r"other patients?|treatment options?|should (?:we|i|he|she|they)|change (?:the )?dosage)\b",
+    re.I,
+)
 
 PatientID = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 TextQuestion = Annotated[
@@ -60,6 +67,10 @@ class Decision(Input):
     notes: str = Field(min_length=1, max_length=1000)
 
 
+class SampleUploadRequest(Input):
+    sample_id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{1,64}$")]
+
+
 class Evidence(BaseModel):
     id: str
     document_id: str | None
@@ -77,7 +88,9 @@ class Answer(BaseModel):
     llm_response: str
     citations: list[Evidence] = []
     uncertainty: list[str] = []
-    mode: Literal["extractive", "ollama_verified", "openai_verified"] = "extractive"
+    mode: Literal[
+        "extractive", "ollama_verified", "openai_verified", "groq_verified"
+    ] = "extractive"
     review_required: bool = False
     inference: dict[str, int | float] = Field(default_factory=dict)
 

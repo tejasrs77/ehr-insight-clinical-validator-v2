@@ -2,11 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { request, RequestError } from "./api";
-import type { Session } from "./api";
+import type { AuthMode, Session } from "./api";
+import { publicDemo as buildPublicDemo } from "./public-demo";
 
 export const json = (payload: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(payload) });
 const context = createContext<{
-  loading: boolean; session: Session | null; login: (values: unknown) => Promise<void>; demoLogin: () => Promise<void>;
+  loading: boolean; session: Session | null; isPublicDemo: boolean; answeringMode: string;
+  login: (values: unknown) => Promise<void>; demoLogin: () => Promise<void>;
   logout: () => Promise<void>; call: <T>(path: string, init?: RequestInit) => Promise<T>;
 } | null>(null);
 
@@ -14,6 +16,8 @@ export function Provider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isPublicDemo, setIsPublicDemo] = useState(buildPublicDemo);
+  const [answeringMode, setAnsweringMode] = useState("extractive");
   const current = useRef<Session | null>(null);
   const refreshing = useRef<Promise<Session> | null>(null);
   const save = useCallback((value: Session | null) => { current.current = value; setSession(value); }, []);
@@ -23,7 +27,13 @@ export function Provider({ children }: { children: ReactNode }) {
     return refreshing.current;
   }, [save]);
   useEffect(() => {
-    refresh().catch(() => save(null)).finally(() => setLoading(false));
+    const modeCheck = request<AuthMode>("/auth/mode")
+      .then((info) => {
+        setIsPublicDemo(buildPublicDemo || info.public_demo);
+        setAnsweringMode(info.answering);
+      })
+      .catch(() => undefined);
+    Promise.all([modeCheck, refresh().catch(() => save(null))]).finally(() => setLoading(false));
   }, [refresh, save]);
   async function call<T>(path: string, init?: RequestInit) {
     const token = current.current?.access_token;
@@ -43,7 +53,7 @@ export function Provider({ children }: { children: ReactNode }) {
       }
     }
   }
-  return <context.Provider value={{ session, loading, call,
+  return <context.Provider value={{ session, loading, isPublicDemo, answeringMode, call,
     login: async (values) => { client.clear(); save(await request<Session>("/auth/login", undefined, json(values))); },
     demoLogin: async () => { client.clear(); save(await request<Session>("/auth/demo", undefined, json({}))); },
     logout: async () => { await call("/auth/logout", { method: "POST" }); save(null); client.clear(); },

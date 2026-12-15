@@ -1,11 +1,12 @@
+import json
 import os
 from decimal import Decimal
 from functools import lru_cache
 from secrets import token_urlsafe
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -16,7 +17,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./ehr_demo.sqlite3"
     jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(token_urlsafe(48)))
     mode: Literal["demo", "restricted"] = "demo"
-    allowed_origins: list[str] = ["http://127.0.0.1:5173", "http://localhost:5173"]
+    allowed_origins: Annotated[list[str], NoDecode] = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
     secure_cookie: bool = False
     max_upload_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=32 * 1024 * 1024)
     max_pages: int = Field(default=25, ge=1, le=100)
@@ -44,6 +48,21 @@ class Settings(BaseSettings):
     openai_max_output_tokens: int = Field(default=128, ge=64, le=512)
     openai_timeout_seconds: float = Field(default=12, ge=1, le=30)
     openai_retries: int = Field(default=1, ge=0, le=2)
+    groq_enabled: bool = False
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GROQ_API_KEY", "EHR_GROQ_API_KEY"),
+    )
+    groq_timeout_seconds: float = Field(default=15, ge=1, le=30)
+    groq_retries: int = Field(default=1, ge=0, le=2)
+    groq_max_output_tokens: int = Field(default=512, ge=64, le=2048)
+    groq_max_requests_per_minute: int = Field(default=10, ge=1, le=60)
+    groq_max_requests_per_session: int = Field(default=20, ge=1, le=200)
+    groq_max_requests_per_ip_hour: int = Field(default=30, ge=1, le=500)
+    groq_max_daily_requests: int = Field(default=90, ge=1, le=2000)
+    public_demo: bool = False
+    demo_workspace_ttl_hours: int = Field(default=24, ge=1, le=168)
     ollama_restricted_local: bool = False
     reranker_revision: str = ""
     ollama_model: str = ""
@@ -53,6 +72,18 @@ class Settings(BaseSettings):
     evaluation_report: str = "evaluation/local/report.json"
     legacy_enabled: bool = False
     workflow_timeout_seconds: int = Field(default=90, ge=5, le=300)
+
+    @field_validator("allowed_origins", mode="before")
+    @classmethod
+    def parse_allowed_origins(cls, value):
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                return json.loads(raw)
+            return [item.strip() for item in raw.split(",") if item.strip()]
+        return value
 
     @model_validator(mode="after")
     def validate_configuration(self):
@@ -76,9 +107,9 @@ class Settings(BaseSettings):
                 )
             if not self.secure_cookie:
                 raise ValueError("Restricted mode requires secure cookies and HTTPS.")
-            if self.openai_enabled:
+            if self.openai_enabled or self.groq_enabled:
                 raise ValueError(
-                    "OpenAI is available for server-owned synthetic examples only."
+                    "Hosted external LLM providers are available for synthetic demo mode only."
                 )
             if self.embedding_model.startswith("ollama/"):
                 raise ValueError(

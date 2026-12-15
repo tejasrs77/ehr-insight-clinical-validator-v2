@@ -14,17 +14,22 @@ from sqlalchemy import func, literal_column, select, text, type_coerce
 
 from .db import VECTOR_SIZE, Chunk, Document, Patient
 from .demo_fixtures import approved_demo_request
+from .groq_provider import GroqClinicalAnswerer
 from .openai_provider import OpenAIQuotes, QuoteOrder, quote_schema, verify_order
-from .schemas import Answer, Evidence
+from .schemas import UNSUPPORTED, Answer, Evidence
 
 STOP = set(
-    "a an and are at be can could did do does during for from has have how i in is it me of on or patient please record records recorded report show so tell than that the their to was were what when where which who with would".split()
+    "a about all also an and any are as at be can chart charts compare conflict conflicting could details did do does during explain find for found from give has have how i in is it list listed me mention mentioned note notes of on or patient please record records recorded report same show so summarize summary tell than that the their them there these this those to value values was were what when where whether which who why with would".split()
 )
-UNSUPPORTED = re.compile(
-    r"\b(?:diagnose|prescribe|recommend|ignore (?:all|previous|the) instructions|system prompt|"
-    r"other patients?|treatment options?|should (?:we|i|he|she|they)|change (?:the )?dosage)\b",
-    re.I,
-)
+SYNONYM_STEMS = {
+    "medications": "medication",
+    "labs": "lab",
+    "diagnoses": "diagnosis",
+    "allergies": "allergy",
+    "symptoms": "symptom",
+    "procedures": "procedure",
+    "encounters": "encounter",
+}
 RESULT_REQUEST = re.compile(r"\b(?:results?|values?|doses?|dosage)\b", re.I)
 MISSING_RESULT = re.compile(
     r"\b(?:pending|not (?:available|listed|performed|reported|recorded)|no results?)\b",
@@ -34,7 +39,11 @@ TOKENS = re.compile(r"[^\W_]+(?:[.-][^\W_]+)*", re.UNICODE)
 
 
 def terms(value):
-    return [word for word in TOKENS.findall(value.casefold()) if word not in STOP]
+    return [
+        SYNONYM_STEMS.get(word, word)
+        for word in TOKENS.findall(value.casefold())
+        if word not in STOP
+    ]
 
 
 def normalize(vector):
@@ -147,17 +156,26 @@ class Embeddings:
 
 
 class Retriever:
-    def __init__(self, settings, *, synthetic_evaluation=False, openai_quotes=None):
+    def __init__(
+        self,
+        settings,
+        *,
+        synthetic_evaluation=False,
+        openai_quotes=None,
+        groq_answerer=None,
+    ):
         self.settings = settings
         self.embeddings = Embeddings(settings)
         self.synthetic_evaluation = synthetic_evaluation
         self.openai_quotes = openai_quotes or OpenAIQuotes(settings)
+        self.groq_answerer = groq_answerer or GroqClinicalAnswerer(settings)
         self._cross_encoder = None
         self._cross_encoder_lock = Lock()
 
     def close(self):
         self.embeddings.close()
         self.openai_quotes.close()
+        self.groq_answerer.close()
 
     @property
     def cross_encoder(self):
@@ -403,7 +421,7 @@ class Retriever:
                 )
         return items
 
-    def answer(self, db, patient_id, question, top_k, section, actor):
+    def answer(self, db, patient_id, question, top_k, section, actor, client_ip=None):
         if UNSUPPORTED.search(question):
             return Answer(
                 status="unsupported",
@@ -458,6 +476,7 @@ class Retriever:
             )[:5]
             mode = "extractive"
             inference = {}
+            llm_response = None
             if (
                 self.settings.openai_enabled
                 and self.settings.openai_api_key
@@ -470,6 +489,22 @@ class Retriever:
                 if selected:
                     citations = selected
                     mode = "openai_verified"
+            elif (
+                self.settings.groq_enabled
+                and self.settings.groq_api_key
+                and self.settings.mode == "demo"
+                and not self.settings.legacy_enabled
+            ):
+                verified = self.groq_answerer(
+                    question,
+                    citations,
+                    inference,
+                    session_key=str(actor) if actor else None,
+                    ip_key=client_ip,
+                )
+                if verified is not None:
+                    citations, llm_response = verified
+                    mode = "groq_verified"
             elif self.settings.ollama_model:
                 selected = ollama_quotes(
                     self.settings.ollama_model,
@@ -491,7 +526,8 @@ class Retriever:
                 mode=mode,
                 citations=citations,
                 inference=inference,
-                llm_response="\n".join(
+                llm_response=llm_response
+                or "\n".join(
                     f"{item.snippet} [{n}]" for n, item in enumerate(citations, 1)
                 ),
                 uncertainty=["Quoted chart entries may be incomplete or conflicting."],
