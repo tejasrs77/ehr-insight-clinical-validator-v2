@@ -9,13 +9,19 @@ RUN npm run build
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 ehr
 COPY requirements-platform.txt ./
-RUN pip install --no-cache-dir -r requirements-platform.txt \
-    && useradd --system --uid 10001 ehr
+RUN pip install --no-cache-dir -r requirements-platform.txt
 COPY src ./src
 COPY alembic.ini ./
 COPY migrations ./migrations
+COPY evaluation ./evaluation
+COPY scripts/run_evaluation.py ./scripts/run_evaluation.py
+COPY scripts/seed_platform.py ./scripts/seed_platform.py
 COPY --from=frontend /app/frontend/dist ./frontend/dist
+RUN python -m scripts.run_evaluation --charts 15 --output evaluation/local/report.json \
+    && chown -R ehr:ehr /app/evaluation
 USER ehr
 EXPOSE 10000
 CMD ["sh", "-c", "exec uvicorn src.api.public_demo:factory --factory --host 0.0.0.0 --port \"${PORT:-10000}\" --no-access-log"]

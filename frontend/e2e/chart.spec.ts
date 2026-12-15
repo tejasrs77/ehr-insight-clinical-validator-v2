@@ -51,7 +51,7 @@ test("sign in, upload, cite, validate, review and sign out", async ({ page, requ
   const answer = await (await answerResponse).json();
   const expectedMode = process.env.EHR_E2E_EXPECT_MODE;
   if (expectedMode) expect(answer.mode).toBe(expectedMode);
-  else expect(["extractive", "ollama_verified"]).toContain(answer.mode);
+  else expect(["extractive", "ollama_verified", "groq_verified"]).toContain(answer.mode);
   console.log("Synthetic chart answer mode:", answer.mode);
   await page.getByText("Source 1 · synthetic-labs.txt · Page 1").click();
   await expect(page.getByRole("link", { name: "Open source document" })).toBeVisible();

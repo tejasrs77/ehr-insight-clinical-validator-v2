@@ -15,8 +15,15 @@ PASSWORD = "Synthetic fixture passphrase 2026"
 @pytest.fixture(autouse=True)
 def isolate_provider_credentials(monkeypatch):
     monkeypatch.setitem(Settings.model_config, "env_file", None)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("EHR_OPENAI_API_KEY", raising=False)
+    for var in (
+        "OPENAI_API_KEY",
+        "EHR_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "EHR_GROQ_API_KEY",
+        "EHR_GROQ_ENABLED",
+        "EHR_DATABASE_URL",
+    ):
+        monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture

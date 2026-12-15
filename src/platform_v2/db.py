@@ -150,7 +150,16 @@ class Audit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+def normalize_db_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def make_engine(url: str):
+    url = normalize_db_url(url)
     if url.startswith("sqlite"):
         options = (
             {"poolclass": StaticPool}
@@ -178,10 +187,17 @@ def make_engine(url: str):
         if not credential:
             raise ValueError("The PostgreSQL credential file is empty.")
         connect_args["password"] = credential
+    if (
+        database_url.get_backend_name() == "postgresql"
+        and database_url.host
+        and "-pooler" in database_url.host
+    ):
+        connect_args["prepare_threshold"] = None
     return create_engine(
         database_url,
         connect_args=connect_args,
         pool_pre_ping=True,
+        pool_recycle=300,
         pool_size=5,
         max_overflow=5,
         pool_timeout=5,
