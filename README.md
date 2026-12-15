@@ -1,26 +1,101 @@
 # EHR Insight & Clinical Validator
 
-A clinical-record retrieval and validation application built with React, TypeScript, FastAPI, PostgreSQL (`pgvector`), LangGraph, and Groq (`openai/gpt-oss-120b`). Sign in (or open an isolated interactive synthetic demo workspace), explore 10 synthetic patient charts, upload or ingest synthetic clinical documents across five formats (including OCR), ask free-form clinical questions backed by hybrid RAG and inline citations, and run LangGraph validation with interactive human review.
+A clinical-record retrieval and validation application built with React, TypeScript, FastAPI, PostgreSQL (`pgvector`), LangGraph, and Groq (`openai/gpt-oss-120b`).
 
-![Clinical assistant citing synthetic laboratory results with Groq inference](docs/images/clinical-assistant.png)
+- **Live Application:** [Launch EHR Insight & Clinical Validator](https://ehr-insight-clinical-validator-v2.onrender.com/) *(Render free-tier instances may take ~60 seconds to wake after inactivity; Neon PostgreSQL scales to zero after 5 minutes and wakes in ~300–500 ms. All seeded charts and bundled sample documents contain purely synthetic data.)*
+
+## Recruiter Quick Start — Interactive Live Demo
+
+Explore the application's core AI engineering capabilities in approximately 3–5 minutes. No registration or installation is required.
+
+### Step 1 — Enter the clinical workspace
+1. Click **Open interactive demo** on the sign-in screen.
+2. Explore **Overview** (**Workspace overview**), then navigate to **Patients**.
+3. Open the first synthetic patient chart: **Synthetic Chart 01 · Renal & Electrolytes** (`ws-*-demo-001`).
+
+Each visitor receives a private, session-isolated workspace (`demo-ws-*`) containing **10 synthetic patient charts** (`demo-001` through `demo-010`) backed by Neon PostgreSQL + `pgvector`.
 
 ![Workspace overview](docs/images/workspace-overview.png)
 
-[Synthetic patient charts](docs/images/patients-list.png) · [Interactive validation and human review](docs/images/validation-review.png) · [Tesseract OCR document extraction](docs/images/ocr-ingestion.png) · [Dark mode settings](docs/images/settings-dark.png)
+![Synthetic patient charts](docs/images/patients-list.png)
 
-## Live Demo & Access Instructions
+### Step 2 — Test the AI Clinical Assistant
+1. Navigate to **Clinical assistant** (with **Synthetic Chart 01 · Renal & Electrolytes** selected under **Patient chart**).
+2. Enter the question below into **Chart question** and click **Ask assistant**:
+   ```text
+   What potassium values were recorded and do they conflict?
+   ```
+3. **Expected result:**
+   - **Answered** (`Inference: Groq verified`) identifying recorded potassium values of **4.2 mmol/L** (`[1]`) and **4.7 mmol/L** (`[2]`) and flagging the discrepancy as conflicting entries.
+   - Expandable inline citations (**Source 1 · demo-labs.txt · Page 1** and **Source 2 · synthetic-conflict.txt · Page 1**) with **Open source document** links.
+   - Verified inference powered by **Groq (`openai/gpt-oss-120b`)**, subject to free-tier API quota availability.
 
-- **Public HTTPS Demo:** [https://ehr-insight-clinical-validator-v2.onrender.com/](https://ehr-insight-clinical-validator-v2.onrender.com/) *(Render free-tier instances may take ~60s to wake after 15 minutes of idle time; Neon PostgreSQL scales to zero after 5 minutes and wakes in ~300–500 ms.)*
-- **Disclaimer:** This is an **educational synthetic-data demonstration only**, not a production clinical decision support system. All seeded charts and bundled sample documents contain purely synthetic records.
+*Demonstrates: LLM API integration, hybrid RAG, reciprocal rank fusion, reranking, and evidence-grounded generation.*
 
-### Recruiter Walkthrough
-1. Click **Open interactive demo** on the sign-in screen to provision a **private, session-isolated workspace** (`demo-ws-*`) backed by **Neon PostgreSQL + `pgvector`**. Your edits, uploads, and review decisions never affect other visitors.
-2. Open **Patients** to browse **10 synthetic patient charts** (`demo-001` through `demo-010`) covering renal/electrolyte conflicts, medication unit inconsistencies, cardiopulmonary review history, endocrine records, duplicate section checks, hematology panels, FHIR R4 bundles, infectious disease workups, longitudinal timelines, and narrative consult notes — or create a new synthetic chart.
-3. Open **Clinical assistant** (or **Ask about chart** on any patient) and ask **free-form clinical questions** (for example, `"What potassium values were recorded and do they conflict?"` on Chart 01, or `"What was the troponin result?"` to observe missing-evidence abstention).
-4. Expand inline **Source** citations (`[1]`, `[2]`) to inspect exact character-offset quotes and jump straight to the source document.
-5. Open any chart's **Upload** tab to ingest **bundled synthetic sample documents** across 5 formats (`.txt`, `.pdf`, `.docx`, `.png` via Tesseract OCR, and FHIR R4 `.json`) — arbitrary external file uploads are blocked in public demo mode to prevent uploading real clinical data.
-6. Click **Run validation** on any document to execute the **LangGraph** validation workflow, inspect extracted structured entries and conflicting/duplicate/missing findings, and submit an **interactive human review** (`Approve`, `Reject`, or `Record correction`) under **Review queue** / **Validation findings**.
-7. Inspect **Audit log**, **Evaluation**, **Model performance**, **Settings**, and toggle **Light / Dark mode**.
+![Clinical assistant citing synthetic laboratory results with Groq inference](docs/images/clinical-assistant.png)
+
+### Step 3 — Test hallucination prevention
+1. On **Synthetic Chart 01 · Renal & Electrolytes**, enter (or click the quick sample button for):
+   ```text
+   What was the troponin result?
+   ```
+2. Click **Ask assistant**.
+3. **Expected result:** Status shows **Insufficient evidence** and the assistant abstains because the patient chart contains no troponin record.
+
+*Demonstrates: Evidence verification, responsible AI, and hallucination mitigation.*
+
+### Step 4 — Explore document ingestion and OCR
+1. Open the patient chart's **Upload** tab (`Overview | Timeline | Upload`).
+2. Under **Bundled synthetic samples**, select **Synthetic Scanned Lab Report (PNG OCR)** from **Synthetic sample** and click **Ingest bundled sample**.
+3. Click **Open bundled-scanned-lab.png** to inspect **Source 1**, the OCR method and confidence score (`Ocr · OCR confidence 83%`), and the extracted lab entries (`Glucose 118 mg/dL`, `Calcium 9.4 mg/dL`).
+4. You can also ingest bundled **TXT** (`Synthetic Potassium Conflict (TXT)`), **PDF**, **DOCX**, and **FHIR R4 JSON** documents from the same selector.
+
+*Demonstrates: Document intelligence, Tesseract OCR, clinical data processing, and retrieval indexing.*
+
+![Tesseract OCR document extraction](docs/images/ocr-ingestion.png)
+
+### Step 5 — Execute the LangGraph validation workflow
+1. Open a document containing conflicting clinical information (for example, `synthetic-conflict.txt` in Chart 01 or an ingested `bundled-potassium-conflict.txt` document) and click **Run validation**.
+2. Navigate to **Validation findings** (or review the opened **Validation report**) to inspect detected findings (such as **Conflicting laboratory**), **Extracted entries**, and supporting **Source** evidence.
+
+*Demonstrates: Agentic AI, LangGraph workflow orchestration, and evidence-backed clinical validation.*
+
+### Step 6 — Perform human-in-the-loop review
+1. Open a flagged report in **Pending review** status (under **Review queue** or from Step 5).
+2. Under **Record a review**, choose **Approve**, **Reject**, or **Record correction** in **Decision**, enter required **Reviewer notes**, click **Review decision**, and click **Confirm** in the confirmation dialog.
+3. Reload the page to verify that the updated status and **Review history** persist in PostgreSQL.
+
+*Demonstrates: Human-in-the-loop AI, workflow state management, and PostgreSQL persistence.*
+
+![Interactive validation and human review](docs/images/validation-review.png)
+
+### Step 7 — Explore auditability and system configuration
+1. Open **Audit log** to inspect recorded workspace actions and request IDs.
+2. Visit **Evaluation** and **Model performance** to review synthetic retrieval and validation benchmark measurements.
+3. Open **Settings** to inspect the active **Mode**, **Database**, **Embedding model**, **Reranking**, and **Answering** provider, and toggle **Dark mode** / **Light mode** in the top bar ([Settings dark mode screenshot](docs/images/settings-dark.png)).
+
+*Demonstrates: Auditability, AI evaluation, system transparency, and full-stack engineering.*
+
+### Demo capabilities at a glance
+
+| Capability | Implementation |
+| --- | --- |
+| Hosted LLM | Groq API — `openai/gpt-oss-120b` (with extractive fallback) |
+| Retrieval | Hybrid `pgvector` cosine + PostgreSQL GIN full-text search |
+| Retrieval fusion & reranking | Reciprocal Rank Fusion + lexical overlap reranking |
+| Agentic workflow | LangGraph stateful validation & bounded verification loop |
+| Document intelligence | PyMuPDF, `python-docx`, Tesseract OCR, and FHIR R4 |
+| Database | Managed Neon PostgreSQL 18 + `pgvector 0.8.7` |
+| Authentication & isolation | JWT, HTTP-only refresh cookie, RBAC, and `demo-ws-*` isolation |
+| Frontend & backend | React 19 + TypeScript SPA · Python 3.12 + FastAPI |
+| Deployment & CI/CD | Docker (`Dockerfile.public-demo`) on Render · GitHub Actions |
+| Testing | `pytest`, Vitest, and Playwright E2E |
+
+### Demo safety and limitations
+- All clinical records and bundled sample documents are independently generated **synthetic data**.
+- Each visitor receives an isolated workspace (`demo-ws-*`); arbitrary external file uploads are blocked (`HTTP 422`) to prevent real patient data exposure.
+- Free-tier Groq quotas (`10` RPM, `20`/session, `30`/hr IP, `90` RPD global within `100` RPD / `8,000` TPM) are enforced server-side, failing over cleanly to deterministic extractive quotes when exhausted.
+- This application is an **educational AI engineering demonstration**, not a production medical decision system.
 
 ## Architecture
 
