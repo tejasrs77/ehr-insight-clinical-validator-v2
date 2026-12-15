@@ -136,11 +136,17 @@ def create_app(settings=None, engine=None, *, public_demo=None):
     work_limit = RateLimit(30)
 
     def client_ip(request: Request) -> str:
+        for header in ("cf-connecting-ip", "true-client-ip"):
+            value = request.headers.get(header, "").strip()
+            if value:
+                return value
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:
-            last = forwarded.split(",")[-1].strip()
-            if last:
-                return last
+            parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+            if len(parts) >= 2:
+                return parts[-2]
+            if parts:
+                return parts[0]
         return request.client.host if request.client else "unknown"
 
     @asynccontextmanager

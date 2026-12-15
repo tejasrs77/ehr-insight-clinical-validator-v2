@@ -201,3 +201,14 @@ def test_public_demo_isolated_interactive_workspaces_and_workflows(tmp_path):
         )
         assert fhir_export.status_code == 200
         assert fhir_export.json()["resourceType"] == "Bundle"
+
+        # Rotating spoofed X-Forwarded-For prefixes cannot bypass the per-IP demo workspace limit
+        statuses = [
+            visitor_a.post(
+                "/api/v1/auth/demo",
+                json={},
+                headers={"X-Forwarded-For": f"198.51.100.{i}, 203.0.113.50, 10.0.0.1"},
+            ).status_code
+            for i in range(1, 8)
+        ]
+        assert 429 in statuses

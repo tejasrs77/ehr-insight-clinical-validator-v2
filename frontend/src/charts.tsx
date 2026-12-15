@@ -162,7 +162,7 @@ export function Assistant() {
         <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
     <div aria-live="polite">{history[id]?.map((entry, i) => <article key={i}><strong>{entry.question}</strong>
       <p className="status">{label(entry.result.status)}</p>
-      <small>Inference: {entry.result.mode === "extractive" && answeringMode !== "extractive" ? "Extractive (emergency fallback)" : label(entry.result.mode)}</small>
+      {entry.result.status === "answered" && <small>Inference: {entry.result.mode === "extractive" && answeringMode !== "extractive" ? "Extractive (emergency fallback)" : label(entry.result.mode)}</small>}
       <pre>{entry.result.llm_response}</pre>
       <Evidence items={entry.result.citations} root={chartPath(id)} />
       {entry.result.uncertainty.map((item) => <small key={item}>{item}</small>)}
