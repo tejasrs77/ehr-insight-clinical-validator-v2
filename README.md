@@ -1,10 +1,16 @@
-# EHR Insight & Clinical Validator 2.0
+# EHR Insight & Clinical Validator
 
 A local-first application for clinical-record retrieval and validation demos. Sign in, open an assigned chart, upload a source document, and ask about a recorded entry. Answers quote the record and link back to their source. Validation flags inconsistencies for a human reviewer and leaves the source chart intact.
 
 ![Clinical assistant citing a synthetic laboratory result](docs/images/clinical-assistant.png)
 
 [Synthetic validation and review screenshot](docs/images/validation-review.png)
+
+## Recruiter demo
+
+[Open the live synthetic demo](https://ehr-insight-clinical-validator-v2.onrender.com/). The free service may take about a minute to wake up after idle time.
+
+The public-demo build opens a read-only workspace with preloaded synthetic charts. Select **Open synthetic demo**, open **Patients ? Synthetic chart demo-001**, then choose **Ask about chart**. Ask what potassium was recorded and expand the source citations. Ask about hemoglobin to see how the assistant handles missing evidence. Under **Validation findings**, open the potassium conflict and inspect the saved review example. The demo uses extractive answers and recreates its temporary SQLite database on restart. Uploads and edits are available in the authenticated local deployment.
 
 ## Features and stack
 

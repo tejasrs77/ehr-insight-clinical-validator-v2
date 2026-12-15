@@ -48,6 +48,7 @@ from .db import (
     sessions,
     utcnow,
 )
+from .demo_fixtures import PUBLIC_DEMO_QUESTIONS
 from .documents import extract, index_document, name_and_kind
 from .fhir import bundle
 from .retrieval import Retriever, require_current_user_message
@@ -109,7 +110,7 @@ def public_workflow(run, details=False):
     )
 
 
-def create_app(settings=None, engine=None):
+def create_app(settings=None, engine=None, *, public_demo_user=None):
     settings = settings or get_settings()
     engine = engine or make_engine(settings.database_url)
     factory = sessions(engine)
@@ -125,7 +126,12 @@ def create_app(settings=None, engine=None):
             retriever.close()
 
     app = FastAPI(
-        title="EHR Insight & Clinical Validator", version="2.0.0", lifespan=lifespan
+        title="EHR Insight & Clinical Validator",
+        version="2.0.0",
+        lifespan=lifespan,
+        docs_url=None if public_demo_user else "/docs",
+        redoc_url=None if public_demo_user else "/redoc",
+        openapi_url=None if public_demo_user else "/openapi.json",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -135,12 +141,28 @@ def create_app(settings=None, engine=None):
         allow_headers=["Authorization", "Content-Type"],
     )
 
+    guest_posts = {
+        "/api/v1/auth/demo",
+        "/api/v1/auth/refresh",
+        "/api/v1/auth/logout",
+        "/api/v1/chat",
+    }
+
     @app.middleware("http")
     async def request_context(request, next_handler):
         request.state.request_id = str(uuid4())
         started = perf_counter()
         try:
-            if request.method == "POST" and request.url.path.startswith("/api/"):
+            if (
+                public_demo_user
+                and request.url.path.startswith("/api/")
+                and request.method not in {"GET", "HEAD", "OPTIONS"}
+                and not (request.method == "POST" and request.url.path in guest_posts)
+            ):
+                response = JSONResponse(
+                    {"detail": "The public demo is read-only."}, status_code=403
+                )
+            elif request.method == "POST" and request.url.path.startswith("/api/"):
                 size = request.headers.get("content-length")
                 maximum = (
                     settings.max_upload_bytes + 65536
@@ -277,6 +299,26 @@ def create_app(settings=None, engine=None):
         audit_write(db, request, user, "login")
         set_refresh(response, settings, raw)
         return {"access_token": token, "user": public_user(user)}
+
+    if public_demo_user:
+
+        @app.post("/api/v1/auth/demo")
+        def demo_login(request: Request, response: Response, db=Depends(db_session)):
+            guarded_origin(request)
+            login_limit.check(
+                ("demo", request.client.host if request.client else "unknown")
+            )
+            user = db.get(User, public_demo_user)
+            if user is None or not user.active or user.role != "clinician":
+                raise HTTPException(503, "The synthetic demo is unavailable.")
+            token, raw = issue(db, settings, user)
+            audit_write(db, request, user, "demo_login")
+            set_refresh(response, settings, raw)
+            return {"access_token": token, "user": public_user(user)}
+
+        @app.get("/api/v1/demo/questions")
+        def demo_questions(user=Depends(active_user)):
+            return {"questions": PUBLIC_DEMO_QUESTIONS}
 
     @app.post("/api/v1/auth/refresh")
     def refresh(request: Request, response: Response, db=Depends(db_session)):
@@ -509,6 +551,10 @@ def create_app(settings=None, engine=None):
         require_patient(db, user, payload.patient_id)
         work_limit.check(user.id)
         question = require_current_user_message(payload.messages)
+        if public_demo_user and question not in PUBLIC_DEMO_QUESTIONS.get(
+            payload.patient_id, ()
+        ):
+            raise HTTPException(422, "Choose a preset synthetic question.")
         result = retriever.answer(
             db, payload.patient_id, question, payload.top_k, payload.section, user.id
         )
@@ -770,7 +816,7 @@ def create_app(settings=None, engine=None):
     @app.get("/api/v1/config")
     def configuration(user=Depends(active_user)):
         return {
-            "mode": settings.mode,
+            "mode": "synthetic public demo" if public_demo_user else settings.mode,
             "embedding_model": retriever.embeddings.identity,
             "reranking": settings.reranker_model or "lexical",
             "answering": (

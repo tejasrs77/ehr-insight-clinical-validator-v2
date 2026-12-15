@@ -14,6 +14,12 @@ DEMO = {
 }
 
 
+PUBLIC_DEMO_QUESTIONS = {
+    "demo-001": (DEMO["demo-001"][2], "What hemoglobin was recorded?"),
+    "demo-002": (DEMO["demo-002"][2],),
+}
+
+
 def approved_demo_request(patient_id, question, citations):
     fixture = DEMO.get(patient_id)
     if not fixture or question != fixture[2]:

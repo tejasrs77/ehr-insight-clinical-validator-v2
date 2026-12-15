@@ -5,22 +5,24 @@ import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router-dom";
 import { label } from "./api";
 import { Provider, useSession, useAction, Panel, Loading, useData } from "./session";
 import { Assistant, Chart, DocumentViewer, Patients, Review, Runs } from "./charts";
+import { publicDemo } from "./public-demo";
 import "./style.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5000 } } });
 
 function Login() {
-  const { login } = useSession();
+  const { login, demoLogin } = useSession();
   const action = useAction();
   return <div className="login"><aside><span className="mark" aria-hidden>+</span><strong>EHR Insight</strong>
     <h1>Clinical records and evidence review</h1><p>Inspect chart entries, source documents, and validation findings.</p></aside>
-    <main><form onSubmit={(event) => {
+    <main>{publicDemo ? <section><h2>Synthetic demo</h2><p>Explore sample charts, exact source quotes, and a recorded review. Inference mode is extractive.</p>
+      <button disabled={action.busy} onClick={() => void action.run(demoLogin)}>{action.busy ? "Opening demo?" : "Open synthetic demo"}</button>{action.notice}</section> : <form onSubmit={(event) => {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(event.currentTarget));
       void action.run(() => login(data));
     }}><h2>Sign in</h2><label>Username<input name="username" autoComplete="username" required /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-      <button disabled={action.busy}>Sign in</button>{action.notice}</form></main></div>;
+      <button disabled={action.busy}>Sign in</button>{action.notice}</form>}</main></div>;
 }
 
 function Overview() {
@@ -32,7 +34,7 @@ function Overview() {
     <div className="tiles">{session?.user.role !== "auditor" && <>
       <Link to="/patients"><small>Assigned charts</small><strong>{patient.data?.patients.length ?? "—"}</strong></Link>
       <Link to="/review"><small>Awaiting review</small><strong>{queue.data?.length ?? "—"}</strong></Link></>}
-      <Link to="/settings"><small>Environment</small><strong>{config.data?.mode ?? "—"}</strong></Link>
+      <Link to="/settings"><small>Inference mode</small><strong>{config.data?.answering ?? "—"}</strong></Link>
     </div>{(patient.error || queue.error || config.error) && <Loading error={patient.error || queue.error || config.error} />}
   </Panel>;
 }
@@ -85,7 +87,7 @@ function Shell() {
       <div className="account"><strong>{session.user.username}</strong><small>{label(session.user.role)}</small>
         <button className="secondary" disabled={action.busy} onClick={() => void action.run(logout)}>Sign out</button></div>
     </aside>
-    <div className="body"><div className="top"><span>Clinical decision support</span><button className="secondary" onClick={() => {
+    <div className="body"><div className="top"><span>{publicDemo ? "Synthetic charts ? Extractive inference" : "Clinical decision support"}</span><button className="secondary" onClick={() => {
       const next = theme === "dark" ? "light" : "dark";
       localStorage.setItem("ehr-theme", next);
       setTheme(next);
@@ -95,7 +97,7 @@ function Shell() {
           <Route path="/patients" element={<Patients />} />
           <Route path="/patients/:patientId" element={<Chart />} />
           <Route path="/patients/:patientId/timeline" element={<Chart mode="timeline" />} />
-          <Route path="/patients/:patientId/upload" element={<Chart mode="upload" />} />
+          {!publicDemo && <Route path="/patients/:patientId/upload" element={<Chart mode="upload" />} />}
           <Route path="/patients/:patientId/documents/:documentId" element={<DocumentViewer />} />
           <Route path="/patients/:patientId/workflows/:runId" element={<Review />} />
           <Route path="/assistant" element={<Assistant />} /><Route path="/findings" element={<Runs />} />

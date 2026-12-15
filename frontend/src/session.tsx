@@ -6,7 +6,7 @@ import type { Session } from "./api";
 
 export const json = (payload: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(payload) });
 const context = createContext<{
-  loading: boolean; session: Session | null; login: (values: unknown) => Promise<void>;
+  loading: boolean; session: Session | null; login: (values: unknown) => Promise<void>; demoLogin: () => Promise<void>;
   logout: () => Promise<void>; call: <T>(path: string, init?: RequestInit) => Promise<T>;
 } | null>(null);
 
@@ -45,6 +45,7 @@ export function Provider({ children }: { children: ReactNode }) {
   }
   return <context.Provider value={{ session, loading, call,
     login: async (values) => { client.clear(); save(await request<Session>("/auth/login", undefined, json(values))); },
+    demoLogin: async () => { client.clear(); save(await request<Session>("/auth/demo", undefined, json({}))); },
     logout: async () => { await call("/auth/logout", { method: "POST" }); save(null); client.clear(); },
   }}>{children}</context.Provider>;
 }

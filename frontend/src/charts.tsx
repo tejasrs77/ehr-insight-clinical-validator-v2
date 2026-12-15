@@ -5,6 +5,8 @@ import { chartPath, label, timelineSearch } from "./api";
 import type { ChartDocument, Citation, Patient, Response, TimelineEvent, Workflow } from "./api";
 import { json, Loading, Panel, useAction, useData, useSession } from "./session";
 
+import { publicDemo } from "./public-demo";
+
 const patientList = "/patients";
 const eventTypes = ["encounter", "diagnosis", "medication", "laboratory", "procedure", "allergy", "symptom", "demographic", "document", "validation"];
 
@@ -14,18 +16,18 @@ export function Patients() {
   const action = useAction();
   const [filter, setFilter] = useState("");
   const rows = data.data?.records.filter((item) => (item.id + " " + item.label).toLowerCase().includes(filter.toLowerCase()));
-  return <Panel title="Patients" description="Open an assigned chart or create a new chart."><div className="split"><section>
+  return <Panel title="Patients" description={publicDemo ? "Open a preloaded synthetic chart." : "Open an assigned chart or create a new chart."}><div className="split"><section>
     <label>Filter charts<input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
     {!rows ? <Loading error={data.error} /> : rows.length ? <ul className="rows">{rows.map((item) =>
       <li key={item.id}><Link to={chartPath(item.id)}><strong>{item.label}</strong><small>{item.id}</small></Link></li>)}</ul> : <p>No matching charts.</p>}
-  </section><form onSubmit={(event) => {
+  </section>{!publicDemo && <form onSubmit={(event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const payload = Object.fromEntries(new FormData(form));
     void action.run(async () => { await call(patientList, json(payload)); form.reset(); await data.refetch(); }, "Chart created.");
   }}><h2>Create chart</h2><label>Chart ID<input name="id" maxLength={64} required /></label>
     <label>Display label<input name="label" maxLength={100} required /></label>
-    <button disabled={action.busy}>Create chart</button>{action.notice}</form></div></Panel>;
+    <button disabled={action.busy}>Create chart</button>{action.notice}</form>}</div></Panel>;
 }
 
 export function Chart({ mode }: { mode?: "upload" | "timeline" }) {
@@ -36,7 +38,7 @@ export function Chart({ mode }: { mode?: "upload" | "timeline" }) {
   if (!patient.data) return <Loading error={patient.error} />;
   return <Panel title={patient.data.label} description={"Chart " + patientId}>
     <nav className="tabs" aria-label="Chart"><NavLink end to={root}>Documents</NavLink>
-      <NavLink to={root + "/timeline"}>Timeline</NavLink><NavLink to={root + "/upload"}>Upload</NavLink>
+      <NavLink to={root + "/timeline"}>Timeline</NavLink>{!publicDemo && <NavLink to={root + "/upload"}>Upload</NavLink>}
       <Link to={"/assistant?patient=" + encodeURIComponent(patientId)}>Ask about chart</Link></nav>
     {mode === "upload" ? <Upload key={patientId} root={root} /> : mode === "timeline" ? <Timeline key={patientId} root={root} /> : <section>
       <h2>Source documents</h2>{!docs.data ? <Loading error={docs.error} /> : docs.data.length ? <ul className="rows">
@@ -94,10 +96,10 @@ export function DocumentViewer() {
   const doc = data.data;
   return <Panel title={doc.name} description={"Version " + doc.version + " · " + label(doc.status)}><div className="toolbar">
     <Link to={root}>Back to patient chart</Link>
-    <button disabled={action.busy} onClick={() => void action.run(async () => {
+    {!publicDemo && <button disabled={action.busy} onClick={() => void action.run(async () => {
       const run = await call<Workflow>(root + "/workflows", json({ document_id: documentId, request_key: documentId }));
       navigate(root + "/workflows/" + run.id);
-    })}>Run validation</button>
+    })}>Run validation</button>}
     {doc.kind === "fhir" && <button className="secondary" onClick={() => void action.run(async () => {
       const value = await call(path + "/fhir");
       const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/fhir+json" }));
@@ -129,10 +131,11 @@ export function Assistant() {
   const [question, setQuestion] = useState("");
   const [history, setHistory] = useState<Record<string, { question: string; result: Response }[]>>({});
   const data = useData<{ records: Patient[] }>(patientList);
+  const demoConfig = useData<{ questions: Record<string, string[]> }>(publicDemo ? "/demo/questions" : null);
   const action = useAction();
   const id = selected ? (data.data?.records.some((item) => item.id === selected) ? selected : "") : data.data?.records[0]?.id ?? "";
   return <Panel title="Clinical assistant" description="Ask about a specific recorded entry. Check its source before relying on it."><section>
-    {!data.data ? <Loading error={data.error} /> : <label>Patient chart<select value={id} disabled={action.busy} onChange={(e) => setSelected(e.target.value)}>
+    {!data.data ? <Loading error={data.error} /> : <label>Patient chart<select value={id} disabled={action.busy} onChange={(e) => { setSelected(e.target.value); setQuestion(""); }}>
       {!id && <option value="">{data.data.records.length ? "Select an assigned chart" : "No assigned charts"}</option>}{data.data.records.map((item) =>
         <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
     <div aria-live="polite">{history[id]?.map((entry, i) => <article key={i}><strong>{entry.question}</strong>
@@ -147,7 +150,10 @@ export function Assistant() {
         setHistory((previous) => ({ ...previous, [id]: [...(previous[id] ?? []), { question, result }] }));
         setQuestion("");
       });
-    }}><label>Chart question<textarea value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={1500} required /></label>
+    }}><label>Chart question{publicDemo ? <select value={question} onChange={(e) => setQuestion(e.target.value)} required>
+      <option value="">Choose a synthetic question</option>{demoConfig.data?.questions[id]?.map((item) => <option key={item}>{item}</option>)}
+      </select> : <textarea value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={1500} required />}</label>
+      {demoConfig.error && <Loading error={demoConfig.error} />}
       <button disabled={action.busy || !id}>Ask assistant</button>{action.notice}</form></section></Panel>;
 }
 
@@ -182,7 +188,7 @@ export function Review() {
         <strong>{item.name}</strong><p>{[label(item.kind), item.value, item.unit, item.recorded_on].filter(Boolean).join(" · ")}</p>
         <Evidence items={report.evidence.filter((hit) => hit.id === item.citation_id)} root={root} /></article>)
         : <p>No supported structured entries.</p>}</section></div>
-    {status === "pending_review" && <form onSubmit={(event) => {
+    {!publicDemo && status === "pending_review" && <form onSubmit={(event) => {
       event.preventDefault();
       setDecision(Object.fromEntries(new FormData(event.currentTarget)));
       dialog.current?.showModal();
