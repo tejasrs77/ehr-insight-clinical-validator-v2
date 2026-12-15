@@ -40,8 +40,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - run: pip install -r requirements-dev.txt
       - run: |
-          ruff check src/platform_v2 src/api/main.py src/ui/app.py migrations tests evaluation scripts/seed_platform.py scripts/run_evaluation.py
-          ruff format --check src/platform_v2 src/api/main.py src/ui/app.py migrations tests evaluation scripts/seed_platform.py scripts/run_evaluation.py
+          ruff check src/platform_v2 src/api src/ui/app.py migrations tests evaluation scripts/seed_platform.py scripts/run_evaluation.py
+          ruff format --check src/platform_v2 src/api src/ui/app.py migrations tests evaluation scripts/seed_platform.py scripts/run_evaluation.py
           python -m pip check
           python -m pytest --cov=src.platform_v2 --cov-report=term-missing
           alembic upgrade head
@@ -77,3 +77,4 @@ jobs:
         run: |
           docker build -t ehr-backend .
           docker build -t ehr-frontend -f frontend/Dockerfile .
+          docker build -t ehr-public-demo -f Dockerfile.public-demo .
